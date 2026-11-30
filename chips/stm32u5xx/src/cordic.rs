@@ -150,6 +150,26 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
 
         Ok(())
     }
+
+    fn cos(&self, angle: i32) -> Result<(), ErrorCode> {
+        if self.state.get() == State::Processing {
+            return Err(ErrorCode::BUSY);
+        }
+
+        self.state.set(State::Processing);
+
+        self.registers.csr.write(
+            CSR::FUNC.val(CordicFunction::Cosine as u32)
+                + CSR::PRECISION.val(self.get_precision())
+                + CSR::NARGS::SET,
+        );
+        self.registers.wdata.set(angle as u32);
+        self.registers.wdata.set(Q31_MAX);
+
+        self.deferred_call.set();
+
+        Ok(())
+    }
 }
 
 impl DeferredCallClient for CORDIC<'_> {
@@ -163,7 +183,7 @@ impl DeferredCallClient for CORDIC<'_> {
         self.state.set(State::Idle);
 
         self.client.map(|client| {
-            client.sin_done(Ok(result));
+            client.operation_done(Ok(result));
         });
     }
 

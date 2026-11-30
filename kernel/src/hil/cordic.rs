@@ -5,10 +5,11 @@
 use crate::ErrorCode;
 
 pub trait Client {
-    fn sin_done(&self, result: Result<i32, ErrorCode>);
+    fn operation_done(&self, result: Result<i32, ErrorCode>);
 }
 pub trait Cordic<'a> {
     fn set_client(&self, client: &'a dyn Client);
 
     fn sin(&self, angle: i32) -> Result<(), ErrorCode>;
+    fn cos(&self, angle: i32) -> Result<(), ErrorCode>;
 }
