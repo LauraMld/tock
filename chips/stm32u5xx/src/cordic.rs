@@ -16,6 +16,10 @@ use tock_registers_v0::{register_bitfields, register_structs};
 const DEFAULT_PRECISION: u32 = 6;
 const Q31_MAX: u32 = 0x7FFFFFFF;
 
+const DEFAULT_SCALE: u32 = 0;
+const HYPERBOLIC_SCALE: u32 = 1;
+const LOG_SCALE: u32 = 1;
+
 register_structs! {
     pub CordicRegisters {
         /// Control/status register
@@ -131,7 +135,8 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
                 self.registers.csr.write(
                     CSR::FUNC.val(CordicFunction::Sine as u32)
                         + CSR::PRECISION.val(self.get_precision())
-                        + CSR::NARGS::SET,
+                        + CSR::NARGS::SET
+                        + CSR::SCALE.val(DEFAULT_SCALE),
                 );
             }
 
@@ -139,11 +144,82 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
                 self.registers.csr.write(
                     CSR::FUNC.val(CordicFunction::Cosine as u32)
                         + CSR::PRECISION.val(self.get_precision())
-                        + CSR::NARGS::SET,
+                        + CSR::NARGS::SET
+                        + CSR::SCALE.val(DEFAULT_SCALE),
                 );
             }
 
-            _ => return Err(ErrorCode::NOSUPPORT),
+            CordicFunction::Phase => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::Phase as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::SET
+                        + CSR::SCALE.val(DEFAULT_SCALE),
+                );
+            }
+
+            CordicFunction::Modulus => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::Modulus as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::SET
+                        + CSR::SCALE.val(DEFAULT_SCALE),
+                );
+            }
+
+            CordicFunction::Arctangent => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::Arctangent as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::CLEAR
+                        + CSR::SCALE.val(DEFAULT_SCALE),
+                );
+            }
+
+            CordicFunction::HyperbolicCosine => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::HyperbolicCosine as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::CLEAR
+                        + CSR::SCALE.val(HYPERBOLIC_SCALE),
+                );
+            }
+
+            CordicFunction::HyperbolicSine => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::HyperbolicSine as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::CLEAR
+                        + CSR::SCALE.val(HYPERBOLIC_SCALE),
+                );
+            }
+
+            CordicFunction::HyperbolicArctangent => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::HyperbolicArctangent as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::CLEAR
+                        + CSR::SCALE.val(HYPERBOLIC_SCALE),
+                );
+            }
+
+            CordicFunction::NaturalLogarithm => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::NaturalLogarithm as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::CLEAR
+                        + CSR::SCALE.val(LOG_SCALE),
+                );
+            }
+
+            CordicFunction::SquareRoot => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::SquareRoot as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::CLEAR
+                        + CSR::SCALE.val(DEFAULT_SCALE),
+                );
+            }
         }
 
         self.current_algorithm.set(algorithm);
@@ -151,7 +227,17 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
         Ok(())
     }
 
-    fn compute(&self, angle: i32) -> Result<(), ErrorCode> {
+    fn set_scale(&self, scale: u32) -> Result<(), ErrorCode> {
+        if self.state.get() == State::Processing {
+            return Err(ErrorCode::BUSY);
+        }
+
+        self.registers.csr.modify(CSR::SCALE.val(scale));
+
+        Ok(())
+    }
+
+    fn compute(&self, arg1: i32, arg2: Option<i32>) -> Result<(), ErrorCode> {
         if self.current_algorithm.is_none() {
             return Err(ErrorCode::RESERVE);
         }
@@ -162,8 +248,46 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
 
         self.state.set(State::Processing);
 
-        self.registers.wdata.set(angle as u32);
-        self.registers.wdata.set(Q31_MAX);
+        let value = match self.current_algorithm.get() {
+            Some(CordicFunction::Sine) => {
+                if arg2.is_some() {
+                    arg2
+                } else {
+                    Some(Q31_MAX as i32)
+                }
+            }
+
+            Some(CordicFunction::Cosine) => {
+                if arg2.is_some() {
+                    arg2
+                } else {
+                    Some(Q31_MAX as i32)
+                }
+            }
+
+            Some(CordicFunction::Phase) => arg2,
+
+            Some(CordicFunction::Modulus) => arg2,
+
+            Some(CordicFunction::Arctangent) => None,
+
+            Some(CordicFunction::HyperbolicCosine) => None,
+
+            Some(CordicFunction::HyperbolicSine) => None,
+
+            Some(CordicFunction::HyperbolicArctangent) => None,
+
+            Some(CordicFunction::NaturalLogarithm) => None,
+
+            Some(CordicFunction::SquareRoot) => None,
+
+            None => return Err(ErrorCode::RESERVE),
+        };
+
+        self.registers.wdata.set(arg1 as u32);
+        if value != None {
+            self.registers.wdata.set(value.unwrap() as u32);
+        }
 
         self.deferred_call.set();
 

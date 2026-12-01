@@ -24,5 +24,6 @@ pub trait Client {
 pub trait Cordic<'a> {
     fn set_client(&self, client: &'a dyn Client);
     fn set_algorithm(&self, algorithm: CordicFunction) -> Result<(), ErrorCode>;
-    fn compute(&self, arg1: i32) -> Result<(), ErrorCode>;
+    fn set_scale(&self, scale: u32) -> Result<(), ErrorCode>;
+    fn compute(&self, arg1: i32, arg2: Option<i32>) -> Result<(), ErrorCode>;
 }
