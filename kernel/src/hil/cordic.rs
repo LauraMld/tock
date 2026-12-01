@@ -4,12 +4,25 @@
 
 use crate::ErrorCode;
 
+#[derive(Copy, Clone, PartialEq, Debug)]
+#[repr(u32)]
+pub enum CordicFunction {
+    Cosine = 0,
+    Sine = 1,
+    Phase = 2,
+    Modulus = 3,
+    Arctangent = 4,
+    HyperbolicCosine = 5,
+    HyperbolicSine = 6,
+    HyperbolicArctangent = 7,
+    NaturalLogarithm = 8,
+    SquareRoot = 9,
+}
 pub trait Client {
-    fn operation_done(&self, result: Result<i32, ErrorCode>);
+    fn operation_done(&self, operation: CordicFunction, result: Result<i32, ErrorCode>);
 }
 pub trait Cordic<'a> {
     fn set_client(&self, client: &'a dyn Client);
-
-    fn sin(&self, angle: i32) -> Result<(), ErrorCode>;
-    fn cos(&self, angle: i32) -> Result<(), ErrorCode>;
+    fn set_algorithm(&self, algorithm: CordicFunction) -> Result<(), ErrorCode>;
+    fn compute(&self, arg1: i32) -> Result<(), ErrorCode>;
 }

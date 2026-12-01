@@ -7,25 +7,12 @@ use kernel::utilities::StaticRef;
 use core::cell::Cell;
 use kernel::ErrorCode;
 use kernel::deferred_call::{DeferredCall, DeferredCallClient};
-use kernel::hil::cordic::{Client, Cordic};
+use kernel::hil::cordic::{Client, Cordic, CordicFunction};
 use kernel::utilities::cells::OptionalCell;
-use tock_registers_v0::interfaces::{Readable, Writeable};
+use tock_registers_v0::interfaces::{ReadWriteable, Readable, Writeable};
 use tock_registers_v0::registers::{ReadOnly, ReadWrite, WriteOnly};
 use tock_registers_v0::{register_bitfields, register_structs};
 
-#[repr(u32)]
-enum CordicFunction {
-    Cosine = 0,
-    Sine = 1,
-    Phase = 2,
-    Modulus = 3,
-    Arctangent = 4,
-    HyperbolicCosine = 5,
-    HyperbolicSine = 6,
-    HyperbolicArctangent = 7,
-    NaturalLogarithm = 8,
-    SquareRoot = 9,
-}
 const DEFAULT_PRECISION: u32 = 6;
 const Q31_MAX: u32 = 0x7FFFFFFF;
 
@@ -103,6 +90,7 @@ pub struct CORDIC<'a> {
     deferred_call: DeferredCall,
     state: Cell<State>,
     precision: Cell<u32>,
+    current_algorithm: OptionalCell<CordicFunction>,
 }
 
 impl CORDIC<'_> {
@@ -113,11 +101,13 @@ impl CORDIC<'_> {
             deferred_call: DeferredCall::new(),
             state: Cell::new(State::Idle),
             precision: Cell::new(DEFAULT_PRECISION),
+            current_algorithm: OptionalCell::empty(),
         }
     }
 
     pub fn set_precision(&self, precision: u32) -> Result<(), ErrorCode> {
         self.precision.set(precision);
+        self.registers.csr.modify(CSR::PRECISION.val(precision));
         Ok(())
     }
 
@@ -131,38 +121,47 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
         self.client.set(client);
     }
 
-    fn sin(&self, angle: i32) -> Result<(), ErrorCode> {
+    fn set_algorithm(&self, algorithm: CordicFunction) -> Result<(), ErrorCode> {
         if self.state.get() == State::Processing {
             return Err(ErrorCode::BUSY);
         }
 
-        self.state.set(State::Processing);
+        match algorithm {
+            CordicFunction::Sine => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::Sine as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::SET,
+                );
+            }
 
-        self.registers.csr.write(
-            CSR::FUNC.val(CordicFunction::Sine as u32)
-                + CSR::PRECISION.val(self.get_precision())
-                + CSR::NARGS::SET,
-        );
-        self.registers.wdata.set(angle as u32);
-        self.registers.wdata.set(Q31_MAX);
+            CordicFunction::Cosine => {
+                self.registers.csr.write(
+                    CSR::FUNC.val(CordicFunction::Cosine as u32)
+                        + CSR::PRECISION.val(self.get_precision())
+                        + CSR::NARGS::SET,
+                );
+            }
 
-        self.deferred_call.set();
+            _ => return Err(ErrorCode::NOSUPPORT),
+        }
+
+        self.current_algorithm.set(algorithm);
 
         Ok(())
     }
 
-    fn cos(&self, angle: i32) -> Result<(), ErrorCode> {
+    fn compute(&self, angle: i32) -> Result<(), ErrorCode> {
+        if self.current_algorithm.is_none() {
+            return Err(ErrorCode::RESERVE);
+        }
+
         if self.state.get() == State::Processing {
             return Err(ErrorCode::BUSY);
         }
 
         self.state.set(State::Processing);
 
-        self.registers.csr.write(
-            CSR::FUNC.val(CordicFunction::Cosine as u32)
-                + CSR::PRECISION.val(self.get_precision())
-                + CSR::NARGS::SET,
-        );
         self.registers.wdata.set(angle as u32);
         self.registers.wdata.set(Q31_MAX);
 
@@ -179,11 +178,17 @@ impl DeferredCallClient for CORDIC<'_> {
             return;
         }
 
-        let result = self.registers.rdata.get() as i32;
         self.state.set(State::Idle);
 
         self.client.map(|client| {
-            client.operation_done(Ok(result));
+            let result = self.registers.rdata.get() as i32;
+
+            match self.current_algorithm.get() {
+                Some(algorithm) => {
+                    client.operation_done(algorithm, Ok(result));
+                }
+                None => unreachable!("No algorithm has been set."),
+            }
         });
     }
 
