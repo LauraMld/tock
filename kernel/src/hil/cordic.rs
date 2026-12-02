@@ -5,7 +5,6 @@
 use crate::ErrorCode;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
-#[repr(u32)]
 pub enum CordicFunction {
     Cosine = 0,
     Sine = 1,
@@ -19,11 +18,13 @@ pub enum CordicFunction {
     SquareRoot = 9,
 }
 pub trait Client {
-    fn operation_done(&self, operation: CordicFunction, result: Result<i32, ErrorCode>);
+    fn operation_done(&self, operation: CordicFunction, result: Result<f32, ErrorCode>);
 }
 pub trait Cordic<'a> {
     fn set_client(&self, client: &'a dyn Client);
     fn set_algorithm(&self, algorithm: CordicFunction) -> Result<(), ErrorCode>;
     fn set_scale(&self, scale: u32) -> Result<(), ErrorCode>;
-    fn compute(&self, arg1: i32, arg2: Option<i32>) -> Result<(), ErrorCode>;
+    fn compute(&self, arg1: f32, arg2: Option<f32>) -> Result<(), ErrorCode>;
+    fn set_precision(&self, precision: u32) -> Result<(), ErrorCode>;
+    fn get_precision(&self) -> u32;
 }

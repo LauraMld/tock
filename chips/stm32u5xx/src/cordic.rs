@@ -14,7 +14,12 @@ use tock_registers_v0::registers::{ReadOnly, ReadWrite, WriteOnly};
 use tock_registers_v0::{register_bitfields, register_structs};
 
 const DEFAULT_PRECISION: u32 = 6;
-const Q31_MAX: u32 = 0x7FFFFFFF;
+const Q31_MAX: f32 = 1.0;
+
+const MIN_PRECISION: u32 = 1;
+const MAX_PRECISION: u32 = 15;
+
+const MAX_SCALE: u32 = 7;
 
 const DEFAULT_SCALE: u32 = 0;
 const HYPERBOLIC_SCALE: u32 = 1;
@@ -108,19 +113,27 @@ impl CORDIC<'_> {
             current_algorithm: OptionalCell::empty(),
         }
     }
+}
 
-    pub fn set_precision(&self, precision: u32) -> Result<(), ErrorCode> {
+impl<'a> Cordic<'a> for CORDIC<'a> {
+    fn set_precision(&self, precision: u32) -> Result<(), ErrorCode> {
+        if precision < MIN_PRECISION || precision > MAX_PRECISION {
+            return Err(ErrorCode::INVAL);
+        }
+
+        if self.state.get() == State::Processing {
+            return Err(ErrorCode::BUSY);
+        }
+
         self.precision.set(precision);
         self.registers.csr.modify(CSR::PRECISION.val(precision));
         Ok(())
     }
 
-    pub fn get_precision(&self) -> u32 {
+    fn get_precision(&self) -> u32 {
         self.precision.get()
     }
-}
 
-impl<'a> Cordic<'a> for CORDIC<'a> {
     fn set_client(&self, client: &'a dyn Client) {
         self.client.set(client);
     }
@@ -135,8 +148,7 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
                 self.registers.csr.write(
                     CSR::FUNC.val(CordicFunction::Sine as u32)
                         + CSR::PRECISION.val(self.get_precision())
-                        + CSR::NARGS::SET
-                        + CSR::SCALE.val(DEFAULT_SCALE),
+                        + CSR::NARGS::SET,
                 );
             }
 
@@ -232,12 +244,16 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
             return Err(ErrorCode::BUSY);
         }
 
+        if scale > MAX_SCALE {
+            return Err(ErrorCode::INVAL);
+        }
+
         self.registers.csr.modify(CSR::SCALE.val(scale));
 
         Ok(())
     }
 
-    fn compute(&self, arg1: i32, arg2: Option<i32>) -> Result<(), ErrorCode> {
+    fn compute(&self, arg1: f32, arg2: Option<f32>) -> Result<(), ErrorCode> {
         if self.current_algorithm.is_none() {
             return Err(ErrorCode::RESERVE);
         }
@@ -253,7 +269,7 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
                 if arg2.is_some() {
                     arg2
                 } else {
-                    Some(Q31_MAX as i32)
+                    Some(Q31_MAX)
                 }
             }
 
@@ -261,7 +277,7 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
                 if arg2.is_some() {
                     arg2
                 } else {
-                    Some(Q31_MAX as i32)
+                    Some(Q31_MAX)
                 }
             }
 
@@ -284,9 +300,12 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
             None => return Err(ErrorCode::RESERVE),
         };
 
-        self.registers.wdata.set(arg1 as u32);
-        if value != None {
-            self.registers.wdata.set(value.unwrap() as u32);
+        match value {
+            Some(value) => {
+                self.registers.wdata.write(WDATA::ARG.val(arg1.to_bits()));
+                self.registers.wdata.write(WDATA::ARG.val(value.to_bits()));
+            }
+            None => self.registers.wdata.write(WDATA::ARG.val(arg1.to_bits())),
         }
 
         self.deferred_call.set();
@@ -297,15 +316,14 @@ impl<'a> Cordic<'a> for CORDIC<'a> {
 
 impl DeferredCallClient for CORDIC<'_> {
     fn handle_deferred_call(&self) {
-        if !self.registers.csr.is_set(CSR::RRDY) {
-            self.deferred_call.set();
-            return;
-        }
-
         self.state.set(State::Idle);
 
         self.client.map(|client| {
-            let result = self.registers.rdata.get() as i32;
+            let result = f32::from_bits(self.registers.rdata.get());
+
+            let inter_result = self.registers.rdata.get() * 4;
+
+            kernel::debug!("{} | {}", result, f32::from_bits(inter_result));
 
             match self.current_algorithm.get() {
                 Some(algorithm) => {

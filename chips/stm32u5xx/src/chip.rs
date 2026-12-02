@@ -6,7 +6,7 @@
 use crate::{
     adc::{self, SamplingTime as AdcSamplingTime},
     aes::{self, ecb},
-    crc, dac,
+    cordic, crc, dac,
     dma::{ChannelId, Dma},
     exti, gpio, hash,
     i2c::{self, I2cSpeed},
@@ -65,6 +65,7 @@ pub struct Stm32u5xxDefaultPeripherals<'a> {
     pub crc: crc::CRC<'a>,
     pub hash: hash::hash::Hash<'a>,
     pub aes: ecb::Aes<'a, AES256>,
+    pub cordic: cordic::CORDIC<'a>,
 }
 
 impl<'a> Stm32u5xxDefaultPeripherals<'a> {
@@ -91,6 +92,7 @@ impl<'a> Stm32u5xxDefaultPeripherals<'a> {
             aes: aes::ecb::Aes::new(stm32u5xx_unsafe::aes::AesRegistersManager {
                 registers: stm32u5xx_unsafe::aes::AES_BASE,
             }),
+            cordic: cordic::CORDIC::new(cordic::CORDIC_BASE),
         }
     }
 
@@ -124,6 +126,7 @@ impl<'a> Stm32u5xxDefaultPeripherals<'a> {
         self.rcc.enable_spi1();
         self.rcc.enable_i2c1();
         self.rcc.enable_rtc_apb();
+        self.rcc.enable_cordic();
 
         // Select which clocks to enable, and how to configure them
         // The 16MHz oscillator (HSI16) is always enabled (used for SYSCLK/ADC/DAC)
@@ -204,6 +207,7 @@ impl<'a> Stm32u5xxDefaultPeripherals<'a> {
         self.hash.register();
         self.crc.register();
         self.rtc.register();
+        self.cordic.register();
 
         // Link DMA to USART1
         let usart1_channel_tx = self.dma1.request_channel();

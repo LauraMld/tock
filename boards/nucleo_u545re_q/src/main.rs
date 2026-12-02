@@ -9,20 +9,29 @@
 use components::hmac_component_static;
 use kernel::capabilities::{self, MemoryAllocationCapability};
 use kernel::component::Component;
-use kernel::debug;
 use kernel::debug::PanicResources;
+use kernel::deferred_call::DeferredCallClient;
+use kernel::hil::cordic::{Client, Cordic, CordicFunction};
 use kernel::hil::gpio::{Configure, Output};
 use kernel::hil::symmetric_encryption::AES256;
 use kernel::platform::chip::Chip;
 use kernel::platform::{KernelResources, SyscallDriverLookup};
 use kernel::utilities::StaticRef;
 use kernel::utilities::single_thread_value::SingleThreadValue;
+use kernel::{ErrorCode, debug};
 use kernel::{create_capability, static_init};
-
+use stm32u545::cordic::{CORDIC, CORDIC_BASE};
 use stm32u545::gpio::PinId;
 use stm32u545::usart::{USART1_BASE, UsartRegisters};
 
 pub mod io;
+struct CordicTest;
+
+impl Client for CordicTest {
+    fn operation_done(&self, operation: CordicFunction, result: Result<f32, ErrorCode>) {
+        debug!("CORDIC {:?}: {:?}", operation, result);
+    }
+}
 
 extern "C" {
     static _sappmem: u8;
@@ -593,6 +602,21 @@ unsafe fn start() -> (
         stm32u545::i2c::I2c
     ));
 
+    let buzzer = periphs.gpio_b.pin(PinId::Pin03);
+    buzzer.make_output();
+    buzzer.set();
+
+    let cordic = static_init!(CORDIC<'static>, CORDIC::new(CORDIC_BASE));
+
+    cordic.register();
+    cordic.set_client(static_init!(CordicTest, CordicTest));
+    let _ = cordic.set_precision(10);
+    cordic
+        .set_algorithm(CordicFunction::NaturalLogarithm)
+        .unwrap();
+    // cordic.set_scale(3).unwrap();
+    cordic.compute(0.4, None).unwrap();
+
     // Platform and Interrupts
     let platform = static_init!(
         NucleoU545RE,
@@ -657,6 +681,8 @@ unsafe fn start() -> (
         &capsules_system::process_policies::PanicFaultPolicy {},
         &create_capability!(capabilities::ProcessManagementCapability),
     );
+
+    // periphs.rcc.enable_cordic();
 
     (board_kernel, platform, chip)
 }
